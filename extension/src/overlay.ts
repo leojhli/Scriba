@@ -260,12 +260,16 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5
 /* Scriba floats beside the note's first lines and the rest runs full width under it, so when Scriba
    docks in the header there's no empty column left of the text. */
 .say { display: flow-root; }
-.dog { float: left; margin: 0 .7em .15em 0; width: 3.9em; height: auto; transform-origin: 50% 92%; animation: bob 2.6s ease-in-out infinite alternate; }
+/* The float is a whole number of the note's lines tall (fitDog()), with Scriba centred in it, so
+   Scriba sits in the middle of the lines beside it and the text under it starts on a clean line. */
+.dogbox { float: left; display: flex; align-items: center; margin: .1em .7em 0 0; }
+.dog { width: 3.9em; height: auto; transform-origin: 50% 92%; animation: bob 2.6s ease-in-out infinite alternate; }
 .dog.thinking { animation: tilt 1.3s ease-in-out infinite; }
 .dog.speaking { animation: talk .32s ease-in-out infinite alternate; }
 /* Nothing to explain: Scriba sleeps in the middle of the scroll, the message under it, nothing else */
 .body.asleep .say { display: flex; flex-direction: column; align-items: center; text-align: center; gap: .5em; margin-block: auto; }
-.body.asleep .dog { float: none; margin: 0; width: min(10em, 80%); transform-origin: 50% 100%; animation: breathe 3.4s ease-in-out infinite; }
+.body.asleep .dogbox { float: none; margin: 0; height: auto !important; width: 100%; justify-content: center; }
+.body.asleep .dog {  width: min(10em, 80%); transform-origin: 50% 100%; animation: breathe 3.4s ease-in-out infinite; }
 .body.asleep .summary { max-width: 22em; }
 .body.asleep .rule, .body.asleep .focus { display: none; }
 /* The whole note, always: the rule under it moves down when there's more to say. */
@@ -486,6 +490,7 @@ export class Overlay {
   private statusTimer: ReturnType<typeof setTimeout> | undefined;
   private content: HTMLElement[] = [];
   private sayEl: HTMLDivElement | null = null;
+  private dogBox: HTMLDivElement | null = null;
   private voiceBtn: HTMLButtonElement | null = null;
   private voiceNow: VoiceState = "none";
   /** Scriba flying from the body into the header as it scrolls up (see dock()). */
@@ -678,9 +683,13 @@ export class Overlay {
 
     this.dog = h("img", "dog");
     setPose(this.dog, "default");
-    this.dog.addEventListener("load", () => this.dock()); // a new pose: the flyer shows it too
+    this.dog.addEventListener("load", () => {
+      this.fitDog();
+      this.dock(); // a new pose: the flyer shows it too
+    });
     this.summaryEl = h("div", "summary");
-    this.sayEl = h("div", "say", this.dog, this.summaryEl);
+    this.dogBox = h("div", "dogbox", this.dog);
+    this.sayEl = h("div", "say", this.dogBox, this.summaryEl);
     this.focusEl = h("div", "focus");
     const body = h("div", "body", this.sayEl, squiggle(), this.focusEl);
     this.bodyEl = body;
@@ -690,7 +699,10 @@ export class Overlay {
     this.flyer.setAttribute("aria-hidden", "true");
     body.addEventListener("scroll", () => this.onBodyScroll(), { passive: true });
     // The body's size changes as the explanation, translations and results come in.
-    new ResizeObserver(() => this.onBodyScroll()).observe(body);
+    new ResizeObserver(() => {
+      this.fitDog();
+      this.onBodyScroll();
+    }).observe(body);
 
     const link = (path: string, ico: keyof typeof ICONS, label: string, tip: string) => {
       const a = h("a", "btn", icon(ico), h("span", "label", label));
@@ -1177,6 +1189,17 @@ export class Overlay {
     this.dock();
   }
 
+  /** Rounds Scriba's float up to whole lines of the note, so Scriba is centred on the lines beside it. */
+  private fitDog(): void {
+    const { dog, dogBox: box, summaryEl: note } = this;
+    if (!dog || !box || !note || this.bodyEl?.classList.contains("asleep")) return;
+    const lh = parseFloat(getComputedStyle(note).lineHeight);
+    const h = dog.offsetHeight;
+    if (!(lh > 0) || !h) return;
+    const px = `${Math.ceil(h / lh - 0.15) * lh}px`; // a sliver over a line doesn't take a whole extra line
+    if (box.style.height !== px) box.style.height = px;
+  }
+
   private dock(): void {
     const { bodyEl: body, dog, flyer, headEl: head, logoSlot: slot } = this;
     if (!body || !dog || !flyer || !head || !slot) return;
@@ -1389,6 +1412,7 @@ export class Overlay {
       this.content = [];
     }, 320);
     this.dog = null;
+    this.dogBox = null;
     this.sayEl = null;
     this.voiceBtn = null;
     this.voiceNow = "none";
