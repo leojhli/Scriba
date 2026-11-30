@@ -56,11 +56,12 @@ describe("cleanContour", () => {
   });
 
   it("fills short gaps but leaves long ones", () => {
-    const f0: (number | null)[] = [100, 100, 100, null, null, 130, 130, 130, ...Array(8).fill(null), 130, 130, 130];
+    // Words long enough to be speech (10 frames each), not noise.
+    const f0: (number | null)[] = [...Array(10).fill(100), null, null, ...Array(10).fill(130), ...Array(8).fill(null), ...Array(10).fill(130)];
     const out = cleanContour(f0);
-    expect(out[3]).toBeCloseTo(110, 0);
-    expect(out[4]).toBeCloseTo(120, 0);
-    expect(out[10]).toBeNull();
+    expect(out[10]).toBeCloseTo(110, 0);
+    expect(out[11]).toBeCloseTo(120, 0);
+    expect(out[25]).toBeNull();
   });
 });
 
@@ -146,5 +147,54 @@ describe("intonationHint", () => {
   it("praises a close match", () => {
     const r = intonationScore(rise(30), rise(30))!;
     expect(intonationHint(r, rise(30), rise(30))).toMatch(/match/i);
+  });
+});
+
+describe("filtering pauses and noise (spikes between words)", () => {
+  // A word at 200 Hz, a pause where the detector picks up a few frames of junk, another word.
+  const word = (n: number, hz = 200) => Array.from({ length: n }, () => hz);
+  const withJunk = (): (number | null)[] => [
+    ...word(30), null, null, null, 480, 470, 65, null, null, null, ...word(30, 210),
+    null, null, 70, 72, 75, null, null, null, ...word(30, 190),
+  ];
+
+  it("drops short bursts of pitch in the pauses", () => {
+    const out = cleanContour(withJunk());
+    expect(out.slice(33, 36).every((v) => v === null)).toBe(true);
+    expect(out.slice(71, 74).every((v) => v === null)).toBe(true);
+    expect(voiced(out).length).toBeGreaterThanOrEqual(85); // the words stay
+  });
+
+  it("keeps speech that arrives in short pieces, in line with the curve", () => {
+    // The detector often finds pitch in only part of a syllable: short pieces, but on the melody.
+    const f0: (number | null)[] = [];
+    for (let k = 0; k < 8; k++) f0.push(...word(4, 200 + k * 5), null, null, null);
+    const out = cleanContour(f0);
+    expect(voiced(out).length).toBeGreaterThanOrEqual(32);
+  });
+
+  it("drops a wild jump inside a word", () => {
+    const f0: (number | null)[] = word(40);
+    f0[20] = f0[21] = f0[22] = 120; // three frames, too many for the 5-frame median (and not an octave off)
+    const out = cleanContour(f0);
+    for (const k of [20, 21, 22]) expect(out[k] === null || Math.abs(out[k]! - 200) < 5).toBe(true);
+  });
+
+  it("keeps a fast but real pitch movement", () => {
+    // A fall of an octave over 15 frames (150 ms): steep, but a real tone, not noise.
+    const f0 = Array.from({ length: 45 }, (_, i) => (i < 15 ? 300 : i < 30 ? 300 * 2 ** (-(i - 15) / 15) : 150));
+    const out = voiced(cleanContour(f0));
+    expect(out.length).toBeGreaterThan(40);
+    expect(out[0] - out[out.length - 1]).toBeGreaterThan(130);
+  });
+
+  it("scores a matching take high even when a few frames are way off", () => {
+    const melody = (i: number) => 200 * 2 ** (Math.sin(i / 12) / 4);
+    const actor = toSemitones(cleanContour(Array.from({ length: 120 }, (_, i) => melody(i))));
+    const take = Array.from({ length: 120 }, (_, i) => melody(i)) as (number | null)[];
+    // Junk that survives cleaning still shouldn't sink the score (a few frames, 8% of the take).
+    for (const k of [10, 11, 50, 51, 52, 90, 91, 92, 93, 94]) take[k] = k % 2 ? 420 : 95;
+    const learner = toSemitones(take);
+    expect(intonationScore(actor, learner)!.score).toBeGreaterThan(75);
   });
 });
