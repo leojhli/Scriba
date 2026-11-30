@@ -257,13 +257,15 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5
   /* Text fades out as it scrolls under the header or the footer (--ft/--fb set from the scroll). */
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft, 0px), #000 calc(100% - var(--fb, 0px)), transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft, 0px), #000 calc(100% - var(--fb, 0px)), transparent 100%); }
-.say { display: flex; gap: .7em; align-items: flex-start; }
-.dog { flex: none; width: 3.9em; height: auto; transform-origin: 50% 92%; animation: bob 2.6s ease-in-out infinite alternate; }
+/* Scriba floats beside the note's first lines and the rest runs full width under it, so when Scriba
+   docks in the header there's no empty column left of the text. */
+.say { display: flow-root; }
+.dog { float: left; margin: 0 .7em .15em 0; width: 3.9em; height: auto; transform-origin: 50% 92%; animation: bob 2.6s ease-in-out infinite alternate; }
 .dog.thinking { animation: tilt 1.3s ease-in-out infinite; }
 .dog.speaking { animation: talk .32s ease-in-out infinite alternate; }
 /* Nothing to explain: Scriba sleeps in the middle of the scroll, the message under it, nothing else */
-.body.asleep .say { flex-direction: column; align-items: center; text-align: center; gap: .5em; margin-block: auto; }
-.body.asleep .dog { width: min(10em, 80%); transform-origin: 50% 100%; animation: breathe 3.4s ease-in-out infinite; }
+.body.asleep .say { display: flex; flex-direction: column; align-items: center; text-align: center; gap: .5em; margin-block: auto; }
+.body.asleep .dog { float: none; margin: 0; width: min(10em, 80%); transform-origin: 50% 100%; animation: breathe 3.4s ease-in-out infinite; }
 .body.asleep .summary { max-width: 22em; }
 .body.asleep .rule, .body.asleep .focus { display: none; }
 /* The whole note, always: the rule under it moves down when there's more to say. */

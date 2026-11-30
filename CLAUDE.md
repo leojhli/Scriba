@@ -122,7 +122,7 @@ The user demos Mandarin as well as Spanish, so there is **no fixed `LANGUAGE`** 
 
 ## Explanations in context (decided 2026-11-22)
 
-The voice explains **the line just said, at that moment in the video**: what it means there (who it's aimed at, what it refers to, the joke, feeling or subtext), plus the one thing worth learning. A quick bit of plot recap to set it up is fine (user's call), but no overview of the whole video or song. Claude also gets `background`: up to 20 earlier lines (never later ones) plus the title, which it reads but doesn't translate. The summary limit is 45 words.
+The voice explains **the line just said, at that moment in the video**: what it means there (who it's aimed at, what it refers to, the joke, feeling or subtext), plus the one thing worth learning. A quick bit of plot recap to set it up is fine (user's call), but no overview of the whole video or song. Claude also gets `background`: up to 20 earlier lines (never later ones) plus the title, which it reads but doesn't translate. The summary limit is 35 words (was 45 until 2026-11-29: the note shows in full on the scroll).
 
 **Cost:** romanization and context made Claude ~1.5 s slower (4.9–5.8 s), so a pause took ~5.5–7 s in total. "Voice first" now speaks before the translations are written, which should win that back.
 
