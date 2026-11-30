@@ -419,8 +419,8 @@ function playExtra(url: string, onStart?: () => void, rate = 1): Promise<boolean
 
 // ---------- Tap a word ----------
 
-/** A tapped word is always said slowly, so each sound is clear. Fixed: the speed pills don't change it. */
-const WORD_RATE = 0.5;
+/** A tapped word is always said a little slower, so each sound is clear (0.5x stretched words like "huaqi" until they sounded distorted). Fixed: the speed pills don't change it. */
+const WORD_RATE = 0.75;
 
 let glossFor: { line: Line; tok: number; gloss: WordGloss | null } | null = null;
 
