@@ -55,11 +55,11 @@ export function TappableLine({ card, className, children }: { card: LineCard; cl
     setTapped(null);
   };
 
-  // Scriba says the word on its own, with its proper pronunciation.
+  // Said on its own, with its proper pronunciation, at half speed so each sound is clear (same as the scroll).
   const gloss = tapped && "gloss" in tapped ? tapped.gloss : null;
   const canPlay = !!gloss?.audioUrl;
   const play = () => {
-    if (gloss?.audioUrl) playSound(`${config.apiUrl}${gloss.audioUrl}`);
+    if (gloss?.audioUrl) playSound(`${config.apiUrl}${gloss.audioUrl}`, { rate: 0.5 });
   };
 
   // Keeps a tap from reaching the card underneath (on /deck the card opens practice).

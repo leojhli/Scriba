@@ -395,10 +395,12 @@ function onHear(line: Line, i: number): void {
 }
 
 /** Plays a recorded take or a spoken word (a blob: URL) once. Resolves true if it played to the end. */
-function playExtra(url: string, onStart?: () => void): Promise<boolean> {
+function playExtra(url: string, onStart?: () => void, rate = 1): Promise<boolean> {
   stopAudio();
   const a = new Audio(url);
   extra = a;
+  a.preservesPitch = true;
+  a.defaultPlaybackRate = a.playbackRate = rate;
   onStart?.();
   return new Promise<boolean>((resolve) => {
     let done = false;
@@ -416,6 +418,9 @@ function playExtra(url: string, onStart?: () => void): Promise<boolean> {
 }
 
 // ---------- Tap a word ----------
+
+/** A tapped word is always said slowly, so each sound is clear. Fixed: the speed pills don't change it. */
+const WORD_RATE = 0.5;
 
 let glossFor: { line: Line; tok: number; gloss: WordGloss | null } | null = null;
 
@@ -442,7 +447,7 @@ async function onWordPlay(): Promise<void> {
   const g = glossFor;
   if (!g?.gloss?.audioUrl) return;
   const url = await mediaUrl(g.gloss.audioUrl);
-  if (url && glossFor === g) void playExtra(url);
+  if (url && glossFor === g) void playExtra(url, undefined, WORD_RATE);
 }
 
 // ---------- Compare your take with the original ----------
