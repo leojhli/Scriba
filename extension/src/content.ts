@@ -34,7 +34,6 @@ let explainSeq = 0;
 let speech: HTMLAudioElement | null = null;
 let clip: HTMLAudioElement | null = null;
 let extra: HTMLAudioElement | null = null; // your shadowing take, or a tapped word's own audio
-let wordAudio: HTMLAudioElement | null = null; // a tapped word being said (follows the voice speed)
 let shadowStart: Promise<boolean> | null = null;
 let voiceRate = 1;
 let clipRate = HEAR_IT_RATE;
@@ -247,7 +246,6 @@ function applyVoiceRate(rate: number): void {
   voiceRate = rate;
   overlay.setVoiceRate(rate);
   if (speech) speech.defaultPlaybackRate = speech.playbackRate = rate;
-  if (wordAudio && wordAudio === extra) wordAudio.defaultPlaybackRate = wordAudio.playbackRate = rate;
   log(`voice speed ${rateLabel(rate)}`);
 }
 
@@ -397,14 +395,10 @@ function onHear(line: Line, i: number): void {
 }
 
 /** Plays a recorded take or a spoken word (a blob: URL) once. Resolves true if it played to the end. */
-function playExtra(url: string, onStart?: () => void, rate?: number): Promise<boolean> {
+function playExtra(url: string, onStart?: () => void): Promise<boolean> {
   stopAudio();
   const a = new Audio(url);
   extra = a;
-  if (rate) {
-    a.preservesPitch = true;
-    a.defaultPlaybackRate = a.playbackRate = rate;
-  }
   onStart?.();
   return new Promise<boolean>((resolve) => {
     let done = false;
@@ -448,13 +442,7 @@ async function onWordPlay(): Promise<void> {
   const g = glossFor;
   if (!g?.gloss?.audioUrl) return;
   const url = await mediaUrl(g.gloss.audioUrl);
-  if (!url || glossFor !== g) return;
-  // Said at the voice speed picked in the panel header, like Scriba's own voice.
-  const played = playExtra(url, undefined, voiceRate);
-  wordAudio = extra;
-  void played.then(() => {
-    if (!extra || extra !== wordAudio) wordAudio = null;
-  });
+  if (url && glossFor === g) void playExtra(url);
 }
 
 // ---------- Compare your take with the original ----------
