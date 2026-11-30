@@ -184,6 +184,7 @@ demo-cache/  pre-processed data for the 2 demo videos (Task 8, not created yet)
   - Pause/play are caught with document-level **capture** listeners, so swapping the `<video>` element doesn't break them. A pause only triggers an explanation if it lasts 250 ms (YouTube pauses briefly while scrubbing). Ads are ignored.
   - `Video.status` can also be `"failed"`. The extension stops polling, and a page reload retries the ingest (e.g. after adding keys).
   - `Explanation` has an optional `offline: true` when it came from a cache.
+  - `Explanation` has an optional `voiceWords` (`{ text, start, end }[]`, seconds into `audioUrl`) from ElevenLabs' TTS timestamps, so the overlay lights each word of the note exactly when it's said. Without it (older caches), words are paced by length.
   - `/ext/shadow` also accepts `text` and `origDur`, so captions-only lines (`segmentId: -1`) can be scored before Scribe is ready. Those attempts aren't saved.
   - **No innerHTML in the extension:** YouTube enforces Trusted Types, so the overlay builds its DOM with a small `h()` helper and styles via `adoptedStyleSheets`. Clicks inside the bubble call `stopPropagation()` so they don't toggle YouTube's play/pause.
   - Media goes from the background worker to the content script as base64, and the content script turns it into a `blob:` URL. Service workers can't create blob URLs.

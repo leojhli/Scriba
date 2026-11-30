@@ -7,7 +7,7 @@ import { Overlay, type Compare, type Line } from "./overlay";
 import { Recorder } from "./recorder";
 import { DIALOGUE_POLL_MS, HEAR_IT_RATE, SESSION_POLL_MS } from "./shared/config";
 import type { Explanation, Segment, ShadowResult, WordGloss } from "./shared/types";
-import { charTimes, splitWords, spreadTimes, tokenAt, tokenSpans, type Span } from "./words";
+import { charTimes, splitWords, spreadTimes, tokenAt, tokenSpans, voiceCharTimes, type Span } from "./words";
 import { window as segWindow } from "./shared/window";
 import { isAdShowing, watchAds, watchPlayback } from "./signals";
 import {
@@ -187,23 +187,26 @@ async function explain(video: HTMLVideoElement): Promise<void> {
     s.onplay = () => overlay.speaking(true);
     s.onpause = s.onended = () => overlay.speaking(false);
     s.addEventListener("playing", () => log(`voice: ${s.duration.toFixed(1)}s of audio at ${rateLabel(s.playbackRate)}`), { once: true });
-    followVoice(s, e.summary);
+    followVoice(s, e.summary, e.voiceWords);
     s.play().catch((err) => log("voice blocked", err));
   }
 }
 
 /**
- * Lights each word of Scriba's note as it's spoken. TTS doesn't say when each word starts, so
- * it's paced by length (longer words and punctuation take longer) across the clip.
+ * Lights each word of Scriba's note as it's spoken, by ElevenLabs' timing for each word. Older
+ * cached explanations have no timings: those are paced by length (longer words and punctuation
+ * take longer) across the clip.
  */
-function followVoice(s: HTMLAudioElement, summary: string): void {
+function followVoice(s: HTMLAudioElement, summary: string, voiceWords?: Explanation["voiceWords"]): void {
   const toks = splitWords(summary);
   let looping = false;
   s.addEventListener("playing", () => {
     if (looping || !Number.isFinite(s.duration)) return;
     looping = true;
+    const timed = voiceWords?.length ? voiceCharTimes(summary, voiceWords) : null;
+    if (voiceWords?.length && !timed) log("voice timings don't match the note; pacing by length");
     // A little silence at either end of each TTS clip.
-    const spans = tokenSpans(toks, spreadTimes(summary, 0.15, Math.max(0.3, s.duration - 0.25)));
+    const spans = tokenSpans(toks, timed ?? spreadTimes(summary, 0.15, Math.max(0.3, s.duration - 0.25)));
     const loop = () => {
       if (speech !== s || s.paused) {
         looping = false;
