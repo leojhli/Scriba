@@ -13,6 +13,12 @@ export type Segment = {
 export type Explanation = {
   summary: string;
   audioUrl: string | null;
+  /**
+   * When each word of the voice is heard (seconds into `audioUrl`), from ElevenLabs' TTS
+   * timestamps, so the overlay can light each word of `summary` as it's said. Older cached
+   * explanations don't have them.
+   */
+  voiceWords?: { text: string; start: number; end: number }[];
   lines: {
     segmentId: number;
     original: string;

@@ -225,7 +225,7 @@ const PENDING_KEEP_MS = 2 * 60_000;
 const pending = new Map<string, Promise<Explanation>>();
 const pendingId = (videoId: string, key: string) => `${videoId}@${key}`;
 
-type Voice = { summary: string; audioUrl: string | null };
+type Voice = { summary: string; audioUrl: string | null; voiceWords?: Explanation["voiceWords"] };
 
 /**
  * `first` resolves as soon as the voice is ready (`partial`: translations still coming), or with
@@ -247,14 +247,15 @@ function explainInTwoPhases(
   const speak = async (raw: string, claudeLang: string | undefined): Promise<Voice> => {
     const file = `explain-${key}.mp3`;
     let audioUrl: string | null = null;
+    let voiceWords: Voice["voiceWords"];
     try {
-      await speakMixed(speechParts(raw), ttsLanguage(claudeLang, scribeLang), path.join(videoDir(videoId), file));
+      voiceWords = await speakMixed(speechParts(raw), ttsLanguage(claudeLang, scribeLang), path.join(videoDir(videoId), file));
       audioUrl = `/media/${videoId}/${file}`;
     } catch (e) {
       console.error("[explain] TTS failed", e);
     }
     ms.voice = Date.now() - t0;
-    return { summary: displaySummary(raw), audioUrl };
+    return { summary: displaySummary(raw), audioUrl, ...(voiceWords?.length ? { voiceWords } : {}) };
   };
 
   let voice: Promise<Voice> | null = null;
@@ -277,6 +278,7 @@ function explainInTwoPhases(
       const e: Explanation = {
         summary: v.summary,
         audioUrl: v.audioUrl,
+        ...(v.voiceWords ? { voiceWords: v.voiceWords } : {}),
         lines: lines.map((l, i) => {
           const o = byIndex.get(i) ?? out.lines[i];
           // Only lines that actually have non-Latin letters get one (the model may echo Latin lines).

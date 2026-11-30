@@ -7,7 +7,7 @@ import { Overlay, type Compare, type Line } from "./overlay";
 import { Recorder } from "./recorder";
 import { DIALOGUE_POLL_MS, HEAR_IT_RATE, SESSION_POLL_MS } from "./shared/config";
 import type { Explanation, Segment, ShadowResult, WordGloss } from "./shared/types";
-import { charTimes, splitWords, spreadTimes, tokenAt, tokenSpans, type Span } from "./words";
+import { charTimes, splitWords, spreadTimes, tokenAt, tokenSpans, voiceCharTimes, type Span } from "./words";
 import { window as segWindow } from "./shared/window";
 import { isAdShowing, watchAds, watchPlayback } from "./signals";
 import {
@@ -187,23 +187,26 @@ async function explain(video: HTMLVideoElement): Promise<void> {
     s.onplay = () => overlay.speaking(true);
     s.onpause = s.onended = () => overlay.speaking(false);
     s.addEventListener("playing", () => log(`voice: ${s.duration.toFixed(1)}s of audio at ${rateLabel(s.playbackRate)}`), { once: true });
-    followVoice(s, e.summary);
+    followVoice(s, e.summary, e.voiceWords);
     s.play().catch((err) => log("voice blocked", err));
   }
 }
 
 /**
- * Lights each word of Scriba's note as it's spoken. TTS doesn't say when each word starts, so
- * it's paced by length (longer words and punctuation take longer) across the clip.
+ * Lights each word of Scriba's note as it's spoken, by ElevenLabs' timing for each word. Older
+ * cached explanations have no timings: those are paced by length (longer words and punctuation
+ * take longer) across the clip.
  */
-function followVoice(s: HTMLAudioElement, summary: string): void {
+function followVoice(s: HTMLAudioElement, summary: string, voiceWords?: Explanation["voiceWords"]): void {
   const toks = splitWords(summary);
   let looping = false;
   s.addEventListener("playing", () => {
     if (looping || !Number.isFinite(s.duration)) return;
     looping = true;
+    const timed = voiceWords?.length ? voiceCharTimes(summary, voiceWords) : null;
+    if (voiceWords?.length && !timed) log("voice timings don't match the note; pacing by length");
     // A little silence at either end of each TTS clip.
-    const spans = tokenSpans(toks, spreadTimes(summary, 0.15, Math.max(0.3, s.duration - 0.25)));
+    const spans = tokenSpans(toks, timed ?? spreadTimes(summary, 0.15, Math.max(0.3, s.duration - 0.25)));
     const loop = () => {
       if (speech !== s || s.paused) {
         looping = false;
@@ -392,10 +395,12 @@ function onHear(line: Line, i: number): void {
 }
 
 /** Plays a recorded take or a spoken word (a blob: URL) once. Resolves true if it played to the end. */
-function playExtra(url: string, onStart?: () => void): Promise<boolean> {
+function playExtra(url: string, onStart?: () => void, rate = 1): Promise<boolean> {
   stopAudio();
   const a = new Audio(url);
   extra = a;
+  a.preservesPitch = true;
+  a.defaultPlaybackRate = a.playbackRate = rate;
   onStart?.();
   return new Promise<boolean>((resolve) => {
     let done = false;
@@ -414,41 +419,35 @@ function playExtra(url: string, onStart?: () => void): Promise<boolean> {
 
 // ---------- Tap a word ----------
 
+/** A tapped word is always said a little slower, so each sound is clear (0.5x stretched words like "huaqi" until they sounded distorted). Fixed: the speed pills don't change it. */
+const WORD_RATE = 0.75;
+
 let glossFor: { line: Line; tok: number; gloss: WordGloss | null } | null = null;
 
 async function onWord(line: Line, _i: number, tok: number): Promise<void> {
   const tokens = splitWords(line.original);
   const word = tokens[tok]?.text;
   if (!videoId || !word) return;
-  // The video's own voice can say it when there's a clean dialogue track for this line.
-  const fromVideo = !!(session?.hasDialogue && segment(line.segmentId));
   const me = { line, tok, gloss: null as WordGloss | null };
   glossFor = me;
-  overlay.gloss(tok, { word, loading: true }, fromVideo);
+  overlay.gloss(tok, { word, loading: true });
   const index = tokens.slice(0, tok).filter((t) => t.word).length;
   const res = await api<WordGloss>("/ext/word", { videoId, segmentId: line.segmentId, line: line.original, word, index });
   if (glossFor !== me) return;
   if (!res.ok) {
-    overlay.gloss(tok, { word, error: "Couldn't look that up right now." }, fromVideo);
+    overlay.gloss(tok, { word, error: "Couldn't look that up right now." });
     return;
   }
   me.gloss = res.data;
-  overlay.gloss(tok, { word, gloss: res.data }, fromVideo || !!res.data.audioUrl);
+  overlay.gloss(tok, { word, gloss: res.data }, !!res.data.audioUrl);
 }
 
-/** The word card's play button: the word spoken on its own if the server made one, else cut from the video. */
+/** The word card's play button: Scriba says the word on its own, with its proper pronunciation. */
 async function onWordPlay(): Promise<void> {
   const g = glossFor;
-  if (!g) return;
-  if (g.gloss?.audioUrl) {
-    const url = await mediaUrl(g.gloss.audioUrl);
-    if (url && glossFor === g) void playExtra(url);
-    return;
-  }
-  const span = lineSpans(g.line)?.[g.tok];
-  if (!span) return;
-  await playDialogue(span.start - 0.08, span.end + 0.12, { onStart: () => overlay.highlightLine(g.tok) });
-  if (!clip) overlay.highlightLine(-1);
+  if (!g?.gloss?.audioUrl) return;
+  const url = await mediaUrl(g.gloss.audioUrl);
+  if (url && glossFor === g) void playExtra(url, undefined, WORD_RATE);
 }
 
 // ---------- Compare your take with the original ----------

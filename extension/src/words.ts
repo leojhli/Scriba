@@ -91,3 +91,39 @@ export function tokenAt(spans: (Span | null)[], t: number): number {
   }
   return hit;
 }
+
+const fold = (c: string) => c.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+
+/**
+ * When each character of Scriba's note is heard, from the voice's word timings. The note on
+ * screen can differ a little from what was said (romanization in brackets is shown but not
+ * spoken), so letters are matched in order and anything unmatched takes the time of the letter
+ * before it. Null when too little matches to trust (then pace by length instead).
+ */
+export function voiceCharTimes(text: string, words: { text: string; start: number; end: number }[]): Span[] | null {
+  const heard: (Span & { c: string })[] = [];
+  for (const w of words) {
+    const letters = [...w.text].filter((c) => LETTER.test(c));
+    letters.forEach((c, k) =>
+      heard.push({ c: fold(c), start: w.start + ((w.end - w.start) * k) / letters.length, end: w.start + ((w.end - w.start) * (k + 1)) / letters.length }),
+    );
+  }
+  if (!heard.length) return null;
+  const chars = [...text];
+  let hi = 0;
+  let matched = 0;
+  let letters = 0;
+  let prev: Span = { start: heard[0].start, end: heard[0].start };
+  const out = chars.map((c) => {
+    if (!LETTER.test(c)) return { start: prev.end, end: heard[hi]?.start ?? prev.end };
+    letters++;
+    if (hi < heard.length && heard[hi].c === fold(c)) {
+      matched++;
+      prev = heard[hi++];
+      return { start: prev.start, end: prev.end };
+    }
+    return { start: prev.end, end: prev.end }; // shown but not said
+  });
+  // Nearly every spoken letter must be found on screen; the screen may show more (romanization).
+  return matched >= 0.9 * heard.length && matched >= 0.5 * letters ? out : null;
+}

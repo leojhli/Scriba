@@ -34,3 +34,17 @@ export function audioFrames(b: Buffer): Buffer {
 export function joinMp3(clips: Buffer[]): Buffer {
   return clips.length === 1 ? clips[0] : Buffer.concat(clips.map(audioFrames));
 }
+
+/** Length of an mp3 clip in seconds, by counting its audio frames (1152 samples each). */
+export function mp3Duration(b: Buffer): number {
+  const frames = audioFrames(b);
+  let at = 0;
+  let seconds = 0;
+  while (at < frames.length) {
+    const len = frameLength(frames, at);
+    if (!len) break;
+    seconds += 1152 / RATES[(frames[at + 2] >> 2) & 3];
+    at += len;
+  }
+  return seconds;
+}

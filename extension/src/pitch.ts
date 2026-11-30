@@ -143,7 +143,71 @@ function voicedAround(x: Contour, i: number, r: number, self: boolean): number[]
   return out;
 }
 
-/** Octave-jump fix, 5-frame median filter, and linear bridging of gaps up to 5 frames. */
+/**
+ * Filters against pauses and noise. In a pause, breath or room noise gives the detector a few
+ * frames of "pitch" anywhere from 60 to 500 Hz: the tall spikes between words on the chart, and
+ * big misses in the score. Real speech also arrives in short pieces (the detector finds pitch in
+ * only ~35–55 % of a line's frames), so a short stretch is dropped only when it's also out of line.
+ * - shortRun: stretches with fewer voiced frames than this (after joining ones split by up to
+ *   joinGap frames) are checked; longer ones are kept.
+ * - outOfLineSt: a short stretch whose median is this far from the speech around it (±context
+ *   frames; the whole take's median if there's none) is dropped…
+ * - spreadSt: …and so is one that swings this much within itself (real pitch glides).
+ * - jumpSt: anywhere, a frame this far from the median of the frames within ±jumpRadius is dropped.
+ */
+export const FILTER = { shortRun: 10, joinGap: 2, context: 30, outOfLineSt: 5, spreadSt: 7, jumpSt: 6, jumpRadius: 7 };
+
+const st = (a: number, b: number) => Math.abs(12 * Math.log2(a / b));
+
+/** Voiced stretches as [first, past-last] frame indices, joining ones split by up to joinGap frames. */
+function stretches(f0: Contour): [number, number][] {
+  const out: [number, number][] = [];
+  let i = 0;
+  while (i < f0.length) {
+    if (f0[i] === null) {
+      i++;
+      continue;
+    }
+    let last = i;
+    for (let j = i + 1; j < f0.length && j - last <= FILTER.joinGap + 1; j++) if (f0[j] !== null) last = j;
+    out.push([i, last + 1]);
+    i = last + 1;
+  }
+  return out;
+}
+
+/** Drops short voiced stretches that are out of line with the speech around them (noise in the pauses). */
+function dropStrayBursts(f0: Contour): Contour {
+  const all = median(f0.filter((v): v is number => v !== null));
+  const out = f0.slice();
+  for (const [a, b] of stretches(f0)) {
+    const run = f0.slice(a, b).filter((v): v is number => v !== null);
+    if (run.length >= FILTER.shortRun) continue;
+    const around: number[] = [];
+    for (let k = Math.max(0, a - FILTER.context); k < Math.min(f0.length, b + FILTER.context); k++) {
+      const v = f0[k];
+      if ((k < a || k >= b) && v !== null) around.push(v);
+    }
+    const ref = around.length >= FILTER.shortRun ? median(around) : all;
+    const spread = st(Math.max(...run), Math.min(...run));
+    if (spread > FILTER.spreadSt || st(median(run), ref) > FILTER.outOfLineSt) for (let k = a; k < b; k++) out[k] = null;
+  }
+  return out;
+}
+
+/** Drops frames that jump far from the pitch around them (a few frames the median can't fix). */
+function dropJumps(f0: Contour): Contour {
+  return f0.map((v, i) => {
+    if (v === null) return null;
+    const m = median(voicedAround(f0, i, FILTER.jumpRadius, true));
+    return Number.isFinite(m) && st(v, m) > FILTER.jumpSt ? null : v;
+  });
+}
+
+/**
+ * Octave-jump fix, then the pause/noise filters (see FILTER), a 5-frame median filter, and
+ * linear bridging of gaps up to 5 frames.
+ */
 export function cleanContour(f0: Contour): Contour {
   // Octave jumps: a frame at ~2× or ~½× its neighbours is YIN locking onto a harmonic.
   const fixed = f0.map((v, i) => {
@@ -155,8 +219,10 @@ export function cleanContour(f0: Contour): Contour {
     if (r > 0.43 && r < 0.57) return v * 2;
     return v;
   });
+  // Noise in the pauses, and bursts that jump away from the curve around them.
+  const filtered = dropJumps(dropStrayBursts(fixed));
   // Spikes: median of the voiced frames in a 5-frame window.
-  const smooth = fixed.map((v, i) => (v === null ? null : median(voicedAround(fixed, i, 2, true))));
+  const smooth = filtered.map((v, i) => (v === null ? null : median(voicedAround(filtered, i, 2, true))));
   // Short gaps (a consonant, a breath): bridge them in a straight line. Longer ones stay gaps.
   const out = smooth.slice();
   let i = 0;

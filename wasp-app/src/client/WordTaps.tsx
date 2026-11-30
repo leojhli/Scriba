@@ -2,15 +2,13 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, useMemo, useRef, u
 import { config } from "wasp/client";
 import { getWordGloss } from "wasp/client/operations";
 import type { WordGloss } from "../shared/types";
-import { charTimes, splitWords, tokenSpans } from "../shared/words";
+import { splitWords } from "../shared/words";
 import type { DeckCard } from "../server/deck";
 import { playSound } from "./sound";
 
 // Tap a word on /deck and /practice, like on the scroll: every word of the line opens a word card
 // (meaning here, dictionary form, romanization, a note), from the same lookup and cache as the
 // extension (src/server/word.ts).
-
-const CLIP_RATE = 0.75; // the scroll's default "Hear it clearly" speed
 
 type LineCard = Pick<DeckCard, "videoId" | "segmentId" | "text" | "start" | "end" | "words" | "hasDialogue" | "audioFile">;
 type Tapped = { tok: number; word: string } & ({ loading: true } | { gloss: WordGloss } | { error: string });
@@ -57,17 +55,11 @@ export function TappableLine({ card, className, children }: { card: LineCard; cl
     setTapped(null);
   };
 
-  // The word spoken on its own if the server made one, else cut out of the voice-only track.
+  // Said on its own, with its proper pronunciation, a little slower (0.75x) so each sound is clear (same as the scroll).
   const gloss = tapped && "gloss" in tapped ? tapped.gloss : null;
-  const canPlay = !!gloss?.audioUrl || card.hasDialogue;
+  const canPlay = !!gloss?.audioUrl;
   const play = () => {
-    if (!tapped) return;
-    if (gloss?.audioUrl) {
-      playSound(`${config.apiUrl}${gloss.audioUrl}`);
-      return;
-    }
-    const span = tokenSpans(tokens, charTimes(card))[tapped.tok];
-    if (span) playSound(`${config.apiUrl}/media/${card.videoId}/${card.audioFile}`, { from: span.start - 0.08, to: span.end + 0.12, rate: CLIP_RATE });
+    if (gloss?.audioUrl) playSound(`${config.apiUrl}${gloss.audioUrl}`, { rate: 0.75 });
   };
 
   // Keeps a tap from reaching the card underneath (on /deck the card opens practice).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { charTimes, splitWords, spreadTimes, tokenAt, tokenSpans } from "./words";
+import { charTimes, splitWords, spreadTimes, tokenAt, tokenSpans, voiceCharTimes } from "./words";
 
 const words = (text: string) => splitWords(text).filter((t) => t.word).map((t) => t.text);
 
@@ -59,5 +59,43 @@ describe("tokenAt", () => {
     expect(tokenAt(spans, 0.5)).toBe(0);
     expect(tokenAt(spans, 1.2)).toBe(0);
     expect(tokenAt(spans, 1.6)).toBe(2);
+  });
+});
+
+describe("voiceCharTimes", () => {
+  const lit = (text: string, words: { text: string; start: number; end: number }[], t: number) => {
+    const toks = splitWords(text);
+    const times = voiceCharTimes(text, words);
+    if (!times) return null;
+    return toks[tokenAt(tokenSpans(toks, times), t)]?.text;
+  };
+
+  it("lights each word when the voice says it, not by its length", () => {
+    // "a" is drawn out, "everything" is quick: pacing by length would get this backwards.
+    const words = [
+      { text: "a", start: 0.1, end: 1.5 },
+      { text: "everything", start: 1.6, end: 1.9 },
+      { text: "ok", start: 2.0, end: 2.3 },
+    ];
+    expect(lit("A everything, ok.", words, 1.0)).toBe("A");
+    expect(lit("A everything, ok.", words, 1.7)).toBe("everything");
+    expect(lit("A everything, ok.", words, 2.1)).toBe("ok");
+  });
+
+  it("skips romanization shown on screen but not spoken", () => {
+    const words = [
+      { text: "Here", start: 0, end: 0.3 },
+      { text: "等", start: 0.4, end: 0.8 },
+      { text: "means", start: 0.9, end: 1.2 },
+      { text: "wait", start: 1.3, end: 1.6 },
+    ];
+    const text = "Here 等 (děng) means wait.";
+    expect(lit(text, words, 0.5)).toBe("等");
+    expect(lit(text, words, 1.0)).toBe("means");
+    expect(lit(text, words, 1.4)).toBe("wait");
+  });
+
+  it("gives up when the words don't match the text", () => {
+    expect(voiceCharTimes("Something else entirely", [{ text: "hello", start: 0, end: 1 }])).toBeNull();
   });
 });

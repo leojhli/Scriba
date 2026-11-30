@@ -1,4 +1,7 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { HttpError } from "wasp/server";
 import type { ExtWord } from "wasp/server/api";
@@ -6,10 +9,15 @@ import type { GetWordGloss } from "wasp/server/operations";
 import { hasNonLatin } from "../shared/text";
 import type { WordGloss } from "../shared/types";
 import { checkDemoKey } from "./demoKey";
-import { speakIn } from "./eleven";
+import { speakIn, speakInCarrier, wordVoice } from "./eleven";
+import { ffmpegPath } from "./ingest";
 import { ttsLanguage } from "./explain";
 import { readJson, videoDir, writeJson } from "./paths";
 import { getVideo, videoLanguage } from "./videos";
+
+const run = promisify(execFile);
+// Bumped when the way words are said changes (v2: Mandarin said in a carrier sentence), so older audio is made again.
+const WORD_AUDIO_VERSION = "v2";
 
 // Same model and settings as /ext/explain (known to work); the answer is a few short fields.
 const MODEL = process.env.CLAUDE_WORD_MODEL ?? process.env.CLAUDE_MODEL ?? "claude-sonnet-5-5";
@@ -76,6 +84,31 @@ export const getWordGloss: GetWordGloss<WordInput, WordGloss> = async (args) => 
   }
 };
 
+/**
+ * Says a tapped word into outPath. Where the language has a carrier sentence (Mandarin), the word
+ * is said at its end and cut out, which gets the tone right; otherwise, or if that fails, it's
+ * said on its own.
+ */
+async function sayWord(word: string, lang: string | null, outPath: string): Promise<string> {
+  try {
+    const take = await speakInCarrier(word, lang);
+    if (take) {
+      const full = outPath.replace(/\.mp3$/, ".carrier.mp3");
+      await fs.writeFile(full, take.audio);
+      // A little before the word (its first consonant) to a little after (its tone dies away).
+      const from = Math.max(0, take.start - 0.02);
+      const len = take.end + 0.12 - from;
+      await run(ffmpegPath(), ["-y", "-loglevel", "error", "-ss", from.toFixed(3), "-t", len.toFixed(3), "-i", full,
+        "-af", `afade=t=in:d=0.015,afade=t=out:st=${Math.max(0, len - 0.04).toFixed(3)}:d=0.04`, "-c:a", "libmp3lame", "-b:a", "128k", outPath]);
+      await fs.rm(full, { force: true });
+      return outPath;
+    }
+  } catch (e) {
+    console.error("[word] carrier TTS failed, saying the word on its own", e);
+  }
+  return speakIn(word, lang, outPath);
+}
+
 /** Explains one tapped word as it's used in its line; cached per video in data/{id}/words.json. */
 async function glossWord(input: WordInput): Promise<WordGloss> {
   const { videoId, segmentId = -1, line, word, index = 0 } = input;
@@ -83,24 +116,35 @@ async function glossWord(input: WordInput): Promise<WordGloss> {
     throw new WordError(400, "videoId, line and word required");
   }
   const key = `${segmentId}|${index}|${word}|${line}`;
+  // The word is always said on its own by a native speaker of the video's language, so it's
+  // pronounced properly (never cut out of the video's isolated dialogue). The voice and
+  // WORD_AUDIO_VERSION are in the file name, so audio made the old way is made again.
+  const lang = ttsLanguage(undefined, videoLanguage(videoId));
+  const voiceTag = `${wordVoice(lang).slice(0, 8)}${WORD_AUDIO_VERSION}`;
+  const speakWord = () =>
+    sayWord(word, lang, path.join(videoDir(videoId), `word-${Math.max(segmentId, 0)}-${index}-${voiceTag}-${Date.now() % 1e6}.mp3`))
+      .then((f) => `/media/${videoId}/${path.basename(f)}`)
+      .catch((e) => {
+        console.error("[word] TTS failed", e);
+        return null;
+      });
+
   const cached = readJson<Cache>(cacheFile(videoId), {})[key];
-  if (cached) return cached;
+  if (cached?.audioUrl?.includes(`-${voiceTag}-`)) return cached;
+  if (cached) {
+    // Saved before every word got its own voice, or with an older voice: make it again.
+    const withVoice = { ...cached, audioUrl: await speakWord() };
+    if (withVoice.audioUrl) {
+      const cache = readJson<Cache>(cacheFile(videoId), {});
+      cache[key] = withVoice;
+      writeJson(cacheFile(videoId), cache);
+    }
+    return withVoice;
+  }
 
   const t0 = Date.now();
   const video = await getVideo(videoId);
-  const seg = video?.segments?.find((s) => s.id === segmentId);
-  // The video's own audio plays the word when it has a clean dialogue track and Scribe's word
-  // timings; otherwise the word is spoken on its own, in the video's language.
-  const needVoice = !(video?.hasDialogue && seg?.words?.length);
-  const lang = ttsLanguage(undefined, videoLanguage(videoId));
-  const voice = needVoice
-    ? speakIn(word, lang, path.join(videoDir(videoId), `word-${Math.max(segmentId, 0)}-${index}-${Date.now() % 1e6}.mp3`))
-        .then((f) => `/media/${videoId}/${path.basename(f)}`)
-        .catch((e) => {
-          console.error("[word] TTS failed", e);
-          return null;
-        })
-    : Promise.resolve(null);
+  const voice = speakWord();
 
   try {
     const msg = await claude().beta.messages.create({
@@ -129,7 +173,7 @@ async function glossWord(input: WordInput): Promise<WordGloss> {
     const cache = readJson<Cache>(cacheFile(videoId), {});
     cache[key] = gloss;
     writeJson(cacheFile(videoId), cache);
-    console.log(`[word] ${videoId} "${word}" in ${Date.now() - t0}ms (voice: ${needVoice ? "tts" : "video"})`);
+    console.log(`[word] ${videoId} "${word}" in ${Date.now() - t0}ms`);
     return gloss;
   } catch (e) {
     console.error("[word] failed", e);
