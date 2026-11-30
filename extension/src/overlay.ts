@@ -29,7 +29,12 @@ export type OverlayHandlers = {
   onWordPlay(): void;
   /** After a shadowing take: play the original, your take, or both back to back. */
   onCompare(line: Line, i: number, which: Compare): void;
+  /** The voice button after Scriba's note: pause while it talks, resume, or replay once it's done. */
+  onVoiceToggle(): void;
 };
+
+/** Scriba's voice, as the button after the note shows it. */
+export type VoiceState = "none" | "playing" | "paused" | "done";
 
 export type Compare = "original" | "you" | "both";
 export type GlossState = { word: string; loading: true } | { word: string; gloss: WordGloss } | { word: string; error: string };
@@ -50,6 +55,8 @@ const ICONS = {
   wifiOff: "M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5.2-2.8M19 13a10 10 0 0 0-2.2-1.6M12 20h.01",
   gauge: "m12 14 4-4M3.34 19a10 10 0 1 1 17.32 0",
   play: "M7 4.5v15l12.5-7.5z",
+  pause: "M8 5v14M16 5v14",
+  replay: "M3.5 12a8.5 8.5 0 1 0 2.6-6.1M3.5 4v4.5H8",
   speaker: "M4 9v6h4l5 4V5L8 9H4Zm12.5-.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0",
   swap: "M4 8h13l-3-3M20 16H7l3 3",
@@ -234,13 +241,22 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5
 .head, .body, .foot { position: relative; z-index: 1; }
 
 .head { display: flex; align-items: center; gap: .55em; padding: 1.15em 1.1em .35em; }
-.head img { width: 1.7em; height: auto; }
+/* No logo in the header at first: as the body scrolls up, Scriba (.dog) shrinks into it. The slot
+   opens by --p (0..1, set from the scroll) and the flyer is drawn over it (see dock()). */
+.head .slot-logo { flex: none; width: calc(var(--p, 0) * 1.7em); margin-right: calc(var(--p, 0) * .55em - .55em); }
+.flyer { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; transform-origin: 0 0; visibility: hidden; }
+.flyer img { display: block; width: 100%; height: auto; transform-origin: 50% 92%; }
+.flyer.on { visibility: visible; }
+.flyer.speaking img { animation: talk .32s ease-in-out infinite alternate; }
 .name { font-family: var(--hand); font-weight: 700; font-size: 1.05em; }
 .when { color: var(--muted); font-size: .8em; font-weight: 600; flex: 1; white-space: nowrap; }
 .offline-tag { font-family: var(--hand); font-size: .78em; color: var(--ribbon); }
 
 .body { flex: 1; min-height: 0; overflow: auto; padding: .35em 1.1em .8em; scrollbar-width: none;
-  display: flex; flex-direction: column; gap: .75em; }
+  display: flex; flex-direction: column; gap: .75em;
+  /* Text fades out as it scrolls under the header or the footer (--ft/--fb set from the scroll). */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft, 0px), #000 calc(100% - var(--fb, 0px)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft, 0px), #000 calc(100% - var(--fb, 0px)), transparent 100%); }
 .say { display: flex; gap: .7em; align-items: flex-start; }
 .dog { flex: none; width: 3.9em; height: auto; transform-origin: 50% 92%; animation: bob 2.6s ease-in-out infinite alternate; }
 .dog.thinking { animation: tilt 1.3s ease-in-out infinite; }
@@ -248,16 +264,28 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5
 /* Nothing to explain: Scriba sleeps in the middle of the scroll, the message under it, nothing else */
 .body.asleep .say { flex-direction: column; align-items: center; text-align: center; gap: .5em; margin-block: auto; }
 .body.asleep .dog { width: min(10em, 80%); transform-origin: 50% 100%; animation: breathe 3.4s ease-in-out infinite; }
-.body.asleep .summary { -webkit-line-clamp: unset; max-width: 22em; cursor: default; }
+.body.asleep .summary { max-width: 22em; }
 .body.asleep .rule, .body.asleep .focus { display: none; }
-.summary { font-family: var(--hand); font-size: .93em; line-height: 1.5; padding-top: .1em; cursor: pointer;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
-.summary.full { -webkit-line-clamp: unset; }
+/* The whole note, always: the rule under it moves down when there's more to say. */
+.summary { font-family: var(--hand); font-size: .93em; line-height: 1.5; padding-top: .1em; }
 .summary.muted { color: var(--muted); }
-.wave { display: none; gap: 2px; align-items: center; height: .85em; margin-left: .35em; vertical-align: -1px; }
+/* The voice button after the note: the speaking wave while Scriba talks (pause on hover), play when
+   paused, replay once it's done. Same size and colour as the wave in every state. */
+.voice { all: unset; display: none; position: relative; cursor: pointer; vertical-align: -.12em; margin-left: .35em;
+  width: 1.15em; height: 1.05em; color: var(--shiba-deep); border-radius: 5px; }
+.voice[data-state="playing"], .voice[data-state="paused"], .voice[data-state="done"] { display: inline-block; }
+.voice:focus-visible { outline: 2px dashed var(--shiba-deep); outline-offset: 2px; }
+.voice .wave, .voice .ico { position: absolute; inset: 0; margin: auto; }
+.voice .ico { width: 1.05em; height: 1.05em; stroke-width: 2.6; display: none; }
+.voice .ico.fill { fill: currentColor; stroke-width: 1.5; }
+.wave { display: none; gap: 2px; align-items: center; justify-content: center; height: .85em; }
 .wave i { display: block; width: 2.5px; border-radius: 2px; background: var(--shiba-deep); animation: wave .9s ease-in-out infinite; }
 .wave i:nth-child(2) { animation-delay: .15s } .wave i:nth-child(3) { animation-delay: .3s } .wave i:nth-child(4) { animation-delay: .45s }
-.speaking-on .wave { display: inline-flex; }
+.voice[data-state="playing"] .wave { display: flex; }
+.voice[data-state="playing"]:is(:hover, :focus-visible) .wave { display: none; }
+.voice[data-state="playing"]:is(:hover, :focus-visible) .i-pause,
+.voice[data-state="paused"] .i-play, .voice[data-state="done"] .i-replay { display: block; }
+.voice:hover { transform: scale(1.12); }
 .dots { display: inline-flex; gap: 5px; margin-left: .35em; vertical-align: middle; }
 .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink); animation: dot 1s ease-in-out infinite; }
 .dots i:nth-child(2) { animation-delay: .15s } .dots i:nth-child(3) { animation-delay: .3s }
@@ -285,7 +313,7 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5
 .card .skel { gap: .45em; padding-top: .1em; }
 
 /* Sketched buttons: uneven pencil outline with a faint second stroke */
-.btn { all: unset; position: relative; cursor: pointer; user-select: none; display: inline-flex; align-items: center; gap: .4em; white-space: nowrap;
+.btn { all: unset; box-sizing: border-box; position: relative; cursor: pointer; user-select: none; display: inline-flex; align-items: center; gap: .4em; white-space: nowrap;
   font-family: var(--hand); font-weight: 700; font-size: .8em; padding: .38em .8em; color: var(--ink); background: rgba(255,252,246,.55);
   border: 0; border-radius: 16px 20px 15px 22px / 20px 15px 22px 16px; transition: background .15s, transform .1s; }
 .btn::before { content: ""; position: absolute; inset: 0; border: 1.7px solid var(--ink); border-radius: inherit; filter: url(#sk1); pointer-events: none; }
@@ -298,7 +326,7 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5
 .btn.primary:hover { background: repeating-linear-gradient(-55deg, rgba(255,163,60,.95) 0 2.5px, rgba(255,163,60,.6) 2.5px 6px); }
 .btn.icon { padding: .38em; }
 .btn.playing { background: var(--ink); color: #fff; }
-.btn.rec { background: rgba(214,83,58,.85); color: #fff; animation: pulse 1.1s infinite; }
+.btn.rec { background: rgba(214,83,58,.85); color: #fff; animation: pulse 1.1s infinite; justify-content: center; }
 .btn.speed { font-variant-numeric: tabular-nums; }
 .btn.speed.custom { background: rgba(255,163,60,.3); }
 .btn.changed { animation: pop .3s ease-out; }
@@ -389,7 +417,7 @@ a.btn { text-decoration: none; }
 .orig .tap:focus-visible { outline: 2px dashed var(--shiba-deep); outline-offset: 1px; }
 .orig .tap.sel { background: rgba(255,163,60,.4); border-bottom-color: var(--shiba-deep); }
 .orig .tok.now { background: linear-gradient(transparent 35%, rgba(255,163,60,.7) 35%); }
-.hint { font-family: var(--hand); font-size: .72em; color: var(--muted); margin-left: .5em; font-weight: 400; }
+.hint { font-family: var(--hand); font-size: 1em; color: var(--muted); margin-left: .5em; font-weight: 400; }
 
 /* The word card under the line */
 .gloss { position: relative; display: flex; gap: .6em; align-items: flex-start; margin: .25em 0 .1em; padding: .5em .7em .55em;
@@ -416,7 +444,7 @@ a.btn { text-decoration: none; }
 .chip.ok { background: rgba(230,247,225,.95); } .chip.warn { background: rgba(255,231,199,.95); } .chip.offline { background: rgba(255,220,210,.95); }
 .spin { width: .85em; height: .85em; border-radius: 50%; border: 2px solid #f3d9b4; border-top-color: var(--shiba-deep); animation: spin .8s linear infinite; }
 
-@container player (max-height: 600px) { .prev { display: none; } .head { padding-top: .9em; } .summary { -webkit-line-clamp: 3; } .orig { font-size: 1.22em; } }
+@container player (max-height: 600px) { .prev { display: none; } .head { padding-top: .9em; } .orig { font-size: 1.22em; } }
 @container player (max-width: 640px) {
   .scroll { left: 3cqw; right: 3cqw; width: auto; top: auto; bottom: 12cqh; max-height: 74cqh; }
   .foot .label, .when { display: none; }
@@ -456,6 +484,12 @@ export class Overlay {
   private statusTimer: ReturnType<typeof setTimeout> | undefined;
   private content: HTMLElement[] = [];
   private sayEl: HTMLDivElement | null = null;
+  private voiceBtn: HTMLButtonElement | null = null;
+  private voiceNow: VoiceState = "none";
+  /** Scriba flying from the body into the header as it scrolls up (see dock()). */
+  private flyer: HTMLDivElement | null = null;
+  private headEl: HTMLDivElement | null = null;
+  private logoSlot: HTMLSpanElement | null = null;
   private summaryEl: HTMLDivElement | null = null;
   private focusEl: HTMLDivElement | null = null;
   private dog: HTMLImageElement | null = null;
@@ -625,9 +659,6 @@ export class Overlay {
     for (const el of this.content) el.remove();
     this.resetLine();
 
-    const face = h("img");
-    face.src = MASCOT();
-    face.alt = "";
     this.offlineTag = h("span", "offline-tag", "offline");
     this.offlineTag.style.display = this.isOffline ? "" : "none";
     const speed = h("button", "btn speed");
@@ -639,18 +670,25 @@ export class Overlay {
     close.title = "Close (Esc)";
     close.setAttribute("aria-label", "Close");
     close.addEventListener("click", () => this.handlers.onClose());
-    const head = h("div", "head", face, h("span", "name", "Scriba"), h("span", "when", t === null ? "" : `paused at ${fmt(t)}`), this.offlineTag, speed, close);
+    this.logoSlot = h("span", "slot-logo");
+    const head = h("div", "head", this.logoSlot, h("span", "name", "Scriba"), h("span", "when", t === null ? "" : `paused at ${fmt(t)}`), this.offlineTag, speed, close);
+    this.headEl = head;
 
     this.dog = h("img", "dog");
     setPose(this.dog, "default");
+    this.dog.addEventListener("load", () => this.dock()); // a new pose: the flyer shows it too
     this.summaryEl = h("div", "summary");
-    this.summaryEl.title = "Click to show all";
-    const summary = this.summaryEl;
-    summary.addEventListener("click", () => summary.classList.toggle("full"));
     this.sayEl = h("div", "say", this.dog, this.summaryEl);
     this.focusEl = h("div", "focus");
     const body = h("div", "body", this.sayEl, squiggle(), this.focusEl);
     this.bodyEl = body;
+    const flyImg = h("img");
+    flyImg.alt = "";
+    this.flyer = h("div", "flyer", flyImg);
+    this.flyer.setAttribute("aria-hidden", "true");
+    body.addEventListener("scroll", () => this.onBodyScroll(), { passive: true });
+    // The body's size changes as the explanation, translations and results come in.
+    new ResizeObserver(() => this.onBodyScroll()).observe(body);
 
     const link = (path: string, ico: keyof typeof ICONS, label: string, tip: string) => {
       const a = h("a", "btn", icon(ico), h("span", "label", label));
@@ -672,8 +710,8 @@ export class Overlay {
       resume,
     );
 
-    this.content = [head, body, foot];
-    this.paper.append(head, body, foot);
+    this.content = [head, body, foot, this.flyer];
+    this.paper.append(head, body, foot, this.flyer);
     this.open = true;
     this.wrap.classList.add("open");
     if (!wasOpen) this.unroll(); // a new pause; redrawing an open scroll doesn't unroll it again
@@ -737,6 +775,8 @@ export class Overlay {
     this.dog?.classList.add("thinking");
     this.summaryEl?.classList.add("muted");
     this.summaryEl?.replaceChildren("Reading the scroll", h("span", "dots", h("i"), h("i"), h("i")));
+    this.voiceBtn = null;
+    this.voiceNow = "none";
     this.focusEl?.replaceChildren(h("div", "skel", h("div", "sk w60"), h("div", "sk w80"), h("div", "sk w40")));
   }
 
@@ -754,7 +794,8 @@ export class Overlay {
     // One span per word, so each lights up as Scriba says it.
     this.summaryToks = splitWords(e.summary).map((t) => h("span", t.word ? "tok" : "", t.text));
     this.litSummary = -1;
-    this.summaryEl?.replaceChildren(...this.summaryToks, h("span", "wave", h("i"), h("i"), h("i"), h("i")));
+    this.voiceNow = "none"; // a new note: its voice hasn't started yet
+    this.summaryEl?.replaceChildren(...this.summaryToks, this.voiceButton());
     this.resetLine();
 
     const i = e.lines.length - 1;
@@ -1082,8 +1123,84 @@ export class Overlay {
     this.isSpeaking = on;
     this.dog?.classList.remove("thinking");
     this.dog?.classList.toggle("speaking", on);
-    this.sayEl?.classList.toggle("speaking-on", on);
+    this.flyer?.classList.toggle("speaking", on);
     this.fx?.setSpeaking(on);
+  }
+
+  /** Scriba's voice: the button after the note follows it, and Scriba bounces while it plays. */
+  voice(state: VoiceState): void {
+    this.voiceNow = state;
+    this.speaking(state === "playing");
+    this.fillVoice();
+  }
+
+  private voiceButton(): HTMLButtonElement {
+    const fill = (name: "pause" | "play" | "replay", cls: string) => {
+      const ic = icon(name);
+      ic.classList.add(cls);
+      if (name === "play") ic.classList.add("fill");
+      return ic;
+    };
+    const b = h("button", "voice", h("span", "wave", h("i"), h("i"), h("i"), h("i")), fill("pause", "i-pause"), fill("play", "i-play"), fill("replay", "i-replay"));
+    b.addEventListener("click", () => this.handlers.onVoiceToggle());
+    this.voiceBtn = b;
+    this.fillVoice();
+    return b;
+  }
+
+  private fillVoice(): void {
+    const b = this.voiceBtn;
+    if (!b) return;
+    const s = this.voiceNow;
+    b.dataset.state = s;
+    const label = s === "playing" ? "Pause Scriba" : s === "paused" ? "Keep going" : "Hear it again";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+  }
+
+  // ---------- Scriba docks in the header as the body scrolls up ----------
+
+  /**
+   * Linked to the body's scroll: the text fades at the edges it's scrolled past, and Scriba shrinks
+   * from the note into the header. Scrolled back to the top, Scriba is back beside the note.
+   */
+  private onBodyScroll(): void {
+    const body = this.bodyEl;
+    if (!body) return;
+    const fade = Math.min(28, body.clientHeight / 6);
+    const top = body.scrollTop;
+    const below = body.scrollHeight - body.clientHeight - top;
+    body.style.setProperty("--ft", `${Math.min(top, fade).toFixed(1)}px`);
+    body.style.setProperty("--fb", `${Math.max(0, Math.min(below, fade)).toFixed(1)}px`);
+    this.dock();
+  }
+
+  private dock(): void {
+    const { bodyEl: body, dog, flyer, headEl: head, logoSlot: slot } = this;
+    if (!body || !dog || !flyer || !head || !slot) return;
+    const asleep = body.classList.contains("asleep");
+    // Scrolled past Scriba's height, it's in the header; in between, it's on its way.
+    const span = dog.offsetTop + dog.offsetHeight * 0.75;
+    const p = asleep || span <= 0 ? 0 : Math.min(1, Math.max(0, body.scrollTop / span));
+    const e = p * p * (3 - 2 * p); // smoothstep: leaves gently, lands gently
+    head.style.setProperty("--p", e.toFixed(4));
+    const on = e > 0.001;
+    flyer.classList.toggle("on", on);
+    dog.style.visibility = on ? "hidden" : "";
+    if (!on) return;
+    const img = flyer.firstElementChild as HTMLImageElement;
+    if (img.src !== dog.currentSrc && dog.currentSrc) img.src = dog.currentSrc;
+    // From where the dog is now (it scrolls up with the note) to the logo's place in the header.
+    const from = { x: body.offsetLeft + dog.offsetLeft, y: body.offsetTop + dog.offsetTop - body.scrollTop, w: dog.offsetWidth };
+    const em = parseFloat(getComputedStyle(head).fontSize);
+    const to = { x: head.offsetLeft + slot.offsetLeft, y: head.offsetTop + slot.offsetTop + slot.offsetHeight / 2, w: 1.7 * em };
+    const w = from.w + (to.w - from.w) * e;
+    const hAt = w * (dog.offsetHeight / Math.max(1, dog.offsetWidth));
+    const x = from.x + (to.x - from.x) * e;
+    // The flyer's centre lands on the head row's centre.
+    const y = from.y + (to.y - hAt / 2 - from.y) * e;
+    flyer.style.width = `${w.toFixed(2)}px`;
+    flyer.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
   }
 
   /** The speed shown in the header pill. Pops when it changes. */
@@ -1165,11 +1282,11 @@ export class Overlay {
       btn.classList.toggle("rec", state === "recording");
       btn.classList.toggle("primary", state !== "recording");
       if (state === "recording") {
-        const t0 = performance.now();
-        const label = () => btn.replaceChildren(icon("mic"), `Recording ${((performance.now() - t0) / 1000).toFixed(1)}s · release`);
-        label();
-        this.recTimer = setInterval(label, 100);
+        // Same width as "Hold to shadow", so the row doesn't reflow while you hold it.
+        btn.style.width = `${btn.offsetWidth}px`;
+        btn.replaceChildren(icon("mic"), "Release");
       } else {
+        btn.style.width = "";
         btn.replaceChildren(icon("mic"), "Hold to shadow");
       }
     }
@@ -1271,6 +1388,11 @@ export class Overlay {
     }, 320);
     this.dog = null;
     this.sayEl = null;
+    this.voiceBtn = null;
+    this.voiceNow = "none";
+    this.flyer = null;
+    this.headEl = null;
+    this.logoSlot = null;
     this.summaryEl = null;
     this.summaryToks = [];
     this.litSummary = -1;
