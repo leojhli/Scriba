@@ -6,7 +6,7 @@ import type { GetWordGloss } from "wasp/server/operations";
 import { hasNonLatin } from "../shared/text";
 import type { WordGloss } from "../shared/types";
 import { checkDemoKey } from "./demoKey";
-import { speakIn } from "./eleven";
+import { speakIn, wordVoice } from "./eleven";
 import { ttsLanguage } from "./explain";
 import { readJson, videoDir, writeJson } from "./paths";
 import { getVideo, videoLanguage } from "./videos";
@@ -83,10 +83,13 @@ async function glossWord(input: WordInput): Promise<WordGloss> {
     throw new WordError(400, "videoId, line and word required");
   }
   const key = `${segmentId}|${index}|${word}|${line}`;
-  // The word is always said on its own in Scriba's voice, in the video's language, so it's
-  // pronounced cleanly (never cut out of the video's isolated dialogue).
+  // The word is always said on its own by a native speaker of the video's language, so it's
+  // pronounced properly (never cut out of the video's isolated dialogue). The voice is in the file
+  // name, so audio made with an older voice is made again.
+  const lang = ttsLanguage(undefined, videoLanguage(videoId));
+  const voiceTag = wordVoice(lang).slice(0, 8);
   const speakWord = () =>
-    speakIn(word, ttsLanguage(undefined, videoLanguage(videoId)), path.join(videoDir(videoId), `word-${Math.max(segmentId, 0)}-${index}-${Date.now() % 1e6}.mp3`))
+    speakIn(word, lang, path.join(videoDir(videoId), `word-${Math.max(segmentId, 0)}-${index}-${voiceTag}-${Date.now() % 1e6}.mp3`))
       .then((f) => `/media/${videoId}/${path.basename(f)}`)
       .catch((e) => {
         console.error("[word] TTS failed", e);
@@ -94,9 +97,9 @@ async function glossWord(input: WordInput): Promise<WordGloss> {
       });
 
   const cached = readJson<Cache>(cacheFile(videoId), {})[key];
-  if (cached?.audioUrl) return cached;
+  if (cached?.audioUrl?.includes(`-${voiceTag}-`)) return cached;
   if (cached) {
-    // Saved before every word got its own voice (it used to play from the video): add one.
+    // Saved before every word got its own voice, or with an older voice: make it again.
     const withVoice = { ...cached, audioUrl: await speakWord() };
     if (withVoice.audioUrl) {
       const cache = readJson<Cache>(cacheFile(videoId), {});

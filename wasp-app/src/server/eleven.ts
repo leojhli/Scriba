@@ -11,6 +11,19 @@ const TTS_MODEL = process.env.ELEVENLABS_TTS_MODEL ?? "eleven_flash_v2_5";
 // (published by its voice actor). Never a clone of an actor from the video.
 const VOICE_ID = process.env.ELEVENLABS_VOICE_ID ?? "tnSpp4vdxKPjI9w0GnoV";
 
+// A tapped word is said by a native speaker of its language. Hope is an English voice: even with
+// the language code set, a short Chinese word on its own came out anglicised ("Musa" for 暮色,
+// "Suan mei" for 酸梅); a native voice said all of them in Mandarin (12/12 vs 5/12, checked with
+// Scribe on 2026-11-29). Languages not listed here use Scriba's voice.
+const WORD_VOICES: Record<string, string> = {
+  zh: "ByhETIclHirOlWnWKhHc", // "Shan Shan - Young Energetic Female", Beijing Mandarin, ElevenLabs voice library
+};
+
+/** The voice that says a tapped word in this language. */
+export function wordVoice(languageCode: string | null): string {
+  return (languageCode && WORD_VOICES[languageCode]) || VOICE_ID;
+}
+
 let client: ElevenLabsClient | null = null;
 function eleven(): ElevenLabsClient {
   if (!process.env.ELEVENLABS_API_KEY) throw new Error("ELEVENLABS_API_KEY is not set in .env.server");
@@ -110,8 +123,8 @@ const ttsBody = (text: string, opts: TtsOpts) => ({
   ...(opts.nextText ? { nextText: opts.nextText } : {}),
 });
 
-async function tts(text: string, opts: TtsOpts = {}): Promise<Buffer> {
-  return retry429(async () => streamToBuffer(await eleven().textToSpeech.convert(VOICE_ID, ttsBody(text, opts))));
+async function tts(text: string, opts: TtsOpts = {}, voiceId = VOICE_ID): Promise<Buffer> {
+  return retry429(async () => streamToBuffer(await eleven().textToSpeech.convert(voiceId, ttsBody(text, opts))));
 }
 
 /** TTS plus when each word is said, so the overlay can light words in time with the voice. */
@@ -130,9 +143,9 @@ export async function speak(text: string, outPath: string): Promise<string> {
   return outPath;
 }
 
-/** Text-to-speech in a given language (e.g. one tapped word in the video's language). */
+/** A tapped word, said by a native speaker of the video's language (see WORD_VOICES). */
 export async function speakIn(text: string, languageCode: string | null, outPath: string): Promise<string> {
-  await fs.writeFile(outPath, await tts(text, languageCode ? { languageCode } : {}));
+  await fs.writeFile(outPath, await tts(text, languageCode ? { languageCode } : {}, wordVoice(languageCode)));
   return outPath;
 }
 
