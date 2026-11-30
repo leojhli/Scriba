@@ -32,6 +32,8 @@ let dialoguePolls = 0;
 let pauseTimer: ReturnType<typeof setTimeout> | undefined;
 let explainSeq = 0;
 let speech: HTMLAudioElement | null = null;
+// This pause's voice, kept after it's stopped (by Hear it clearly, shadowing…) so it can be replayed.
+let voice: { s: HTMLAudioElement; seq: number } | null = null;
 let clip: HTMLAudioElement | null = null;
 let extra: HTMLAudioElement | null = null; // your shadowing take, or a tapped word's own audio
 let shadowStart: Promise<boolean> | null = null;
@@ -52,6 +54,7 @@ const overlay = new Overlay({
   onWord: (line, i, tok) => void onWord(line, i, tok),
   onWordPlay: () => void onWordPlay(),
   onCompare: (line, i, which) => void onCompare(line, i, which),
+  onVoiceToggle,
 });
 let clipIndex = -1;
 
@@ -184,8 +187,10 @@ async function explain(video: HTMLVideoElement): Promise<void> {
     speech = s;
     s.preservesPitch = true;
     s.defaultPlaybackRate = s.playbackRate = voiceRate;
-    s.onplay = () => overlay.speaking(true);
-    s.onpause = s.onended = () => overlay.speaking(false);
+    voice = { s, seq };
+    // Only while it's the voice playing: stopAudio() clears `speech` before the pause event arrives.
+    s.onplay = () => speech === s && overlay.voice("playing");
+    s.onpause = s.onended = () => speech === s && overlay.voice(s.ended ? "done" : "paused");
     s.addEventListener("playing", () => log(`voice: ${s.duration.toFixed(1)}s of audio at ${rateLabel(s.playbackRate)}`), { once: true });
     followVoice(s, e.summary, e.voiceWords);
     s.play().catch((err) => log("voice blocked", err));
@@ -282,7 +287,21 @@ function stopAudio(): void {
   }
   if (clipIndex >= 0) overlay.hearing(clipIndex, false);
   clipIndex = -1;
-  overlay.speaking(false);
+  overlay.voice(voice?.seq === explainSeq ? "done" : "none");
+}
+
+/** The button after Scriba's note: pause it while it talks, resume it, or play it again from the start. */
+function onVoiceToggle(): void {
+  const s = speech ?? (voice?.seq === explainSeq ? voice.s : null);
+  if (!s) return;
+  if (speech === s && !s.paused) return s.pause();
+  if (speech !== s) {
+    stopAudio(); // whatever else is playing
+    speech = s;
+    s.currentTime = 0;
+  } else if (s.ended) s.currentTime = 0;
+  s.defaultPlaybackRate = s.playbackRate = voiceRate;
+  s.play().catch((err) => log("voice blocked", err));
 }
 
 /** "Keep watching" (or Space) on the overlay: resume the video, which also closes the overlay. */
