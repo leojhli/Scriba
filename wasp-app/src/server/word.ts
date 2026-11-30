@@ -83,24 +83,32 @@ async function glossWord(input: WordInput): Promise<WordGloss> {
     throw new WordError(400, "videoId, line and word required");
   }
   const key = `${segmentId}|${index}|${word}|${line}`;
+  // The word is always said on its own in Scriba's voice, in the video's language, so it's
+  // pronounced cleanly (never cut out of the video's isolated dialogue).
+  const speakWord = () =>
+    speakIn(word, ttsLanguage(undefined, videoLanguage(videoId)), path.join(videoDir(videoId), `word-${Math.max(segmentId, 0)}-${index}-${Date.now() % 1e6}.mp3`))
+      .then((f) => `/media/${videoId}/${path.basename(f)}`)
+      .catch((e) => {
+        console.error("[word] TTS failed", e);
+        return null;
+      });
+
   const cached = readJson<Cache>(cacheFile(videoId), {})[key];
-  if (cached) return cached;
+  if (cached?.audioUrl) return cached;
+  if (cached) {
+    // Saved before every word got its own voice (it used to play from the video): add one.
+    const withVoice = { ...cached, audioUrl: await speakWord() };
+    if (withVoice.audioUrl) {
+      const cache = readJson<Cache>(cacheFile(videoId), {});
+      cache[key] = withVoice;
+      writeJson(cacheFile(videoId), cache);
+    }
+    return withVoice;
+  }
 
   const t0 = Date.now();
   const video = await getVideo(videoId);
-  const seg = video?.segments?.find((s) => s.id === segmentId);
-  // The video's own audio plays the word when it has a clean dialogue track and Scribe's word
-  // timings; otherwise the word is spoken on its own, in the video's language.
-  const needVoice = !(video?.hasDialogue && seg?.words?.length);
-  const lang = ttsLanguage(undefined, videoLanguage(videoId));
-  const voice = needVoice
-    ? speakIn(word, lang, path.join(videoDir(videoId), `word-${Math.max(segmentId, 0)}-${index}-${Date.now() % 1e6}.mp3`))
-        .then((f) => `/media/${videoId}/${path.basename(f)}`)
-        .catch((e) => {
-          console.error("[word] TTS failed", e);
-          return null;
-        })
-    : Promise.resolve(null);
+  const voice = speakWord();
 
   try {
     const msg = await claude().beta.messages.create({
@@ -129,7 +137,7 @@ async function glossWord(input: WordInput): Promise<WordGloss> {
     const cache = readJson<Cache>(cacheFile(videoId), {});
     cache[key] = gloss;
     writeJson(cacheFile(videoId), cache);
-    console.log(`[word] ${videoId} "${word}" in ${Date.now() - t0}ms (voice: ${needVoice ? "tts" : "video"})`);
+    console.log(`[word] ${videoId} "${word}" in ${Date.now() - t0}ms`);
     return gloss;
   } catch (e) {
     console.error("[word] failed", e);

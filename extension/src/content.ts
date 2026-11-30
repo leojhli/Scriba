@@ -423,35 +423,26 @@ async function onWord(line: Line, _i: number, tok: number): Promise<void> {
   const tokens = splitWords(line.original);
   const word = tokens[tok]?.text;
   if (!videoId || !word) return;
-  // The video's own voice can say it when there's a clean dialogue track for this line.
-  const fromVideo = !!(session?.hasDialogue && segment(line.segmentId));
   const me = { line, tok, gloss: null as WordGloss | null };
   glossFor = me;
-  overlay.gloss(tok, { word, loading: true }, fromVideo);
+  overlay.gloss(tok, { word, loading: true });
   const index = tokens.slice(0, tok).filter((t) => t.word).length;
   const res = await api<WordGloss>("/ext/word", { videoId, segmentId: line.segmentId, line: line.original, word, index });
   if (glossFor !== me) return;
   if (!res.ok) {
-    overlay.gloss(tok, { word, error: "Couldn't look that up right now." }, fromVideo);
+    overlay.gloss(tok, { word, error: "Couldn't look that up right now." });
     return;
   }
   me.gloss = res.data;
-  overlay.gloss(tok, { word, gloss: res.data }, fromVideo || !!res.data.audioUrl);
+  overlay.gloss(tok, { word, gloss: res.data }, !!res.data.audioUrl);
 }
 
-/** The word card's play button: the word spoken on its own if the server made one, else cut from the video. */
+/** The word card's play button: Scriba says the word on its own, with its proper pronunciation. */
 async function onWordPlay(): Promise<void> {
   const g = glossFor;
-  if (!g) return;
-  if (g.gloss?.audioUrl) {
-    const url = await mediaUrl(g.gloss.audioUrl);
-    if (url && glossFor === g) void playExtra(url);
-    return;
-  }
-  const span = lineSpans(g.line)?.[g.tok];
-  if (!span) return;
-  await playDialogue(span.start - 0.08, span.end + 0.12, { onStart: () => overlay.highlightLine(g.tok) });
-  if (!clip) overlay.highlightLine(-1);
+  if (!g?.gloss?.audioUrl) return;
+  const url = await mediaUrl(g.gloss.audioUrl);
+  if (url && glossFor === g) void playExtra(url);
 }
 
 // ---------- Compare your take with the original ----------
