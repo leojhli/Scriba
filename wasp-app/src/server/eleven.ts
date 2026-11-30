@@ -19,6 +19,13 @@ const WORD_VOICES: Record<string, string> = {
   zh: "ByhETIclHirOlWnWKhHc", // "Shan Shan - Young Energetic Female", Beijing Mandarin, ElevenLabs voice library
 };
 
+// A single word on its own gives TTS nothing to go on, so it guesses the tone: 入 (rù) came out
+// as rú or lù every time. Said at the end of a short sentence ("this word is read …"), it gets
+// the tone right (入 2/2 vs 0/2, checked with Scribe on 2026-11-29); only the word is kept.
+const WORD_CARRIERS: Record<string, string> = {
+  zh: "这个词念",
+};
+
 /** The voice that says a tapped word in this language. */
 export function wordVoice(languageCode: string | null): string {
   return (languageCode && WORD_VOICES[languageCode]) || VOICE_ID;
@@ -141,6 +148,28 @@ async function ttsTimed(text: string, opts: TtsOpts = {}): Promise<Spoken> {
 export async function speak(text: string, outPath: string): Promise<string> {
   await fs.writeFile(outPath, await tts(text));
   return outPath;
+}
+
+/**
+ * A tapped word said at the end of a carrier sentence (see WORD_CARRIERS), with when the word
+ * starts and ends in the audio, so the caller can keep just the word. Null for languages without
+ * a carrier, or when the timings don't come back.
+ */
+export async function speakInCarrier(
+  word: string,
+  languageCode: string | null,
+): Promise<{ audio: Buffer; start: number; end: number } | null> {
+  const carrier = languageCode && WORD_CARRIERS[languageCode];
+  if (!carrier) return null;
+  const text = `${carrier}${word}。`;
+  const res = await retry429(() =>
+    eleven().textToSpeech.convertWithTimestamps(wordVoice(languageCode), ttsBody(text, { languageCode: languageCode ?? undefined })),
+  );
+  const a = res.alignment;
+  const from = carrier.length; // alignment is per UTF-16 character, like String.length
+  const to = from + word.length - 1;
+  if (!a || a.characters.slice(from, to + 1).join("") !== word) return null;
+  return { audio: Buffer.from(res.audioBase64, "base64"), start: a.characterStartTimesSeconds[from], end: a.characterEndTimesSeconds[to] };
 }
 
 /** A tapped word, said by a native speaker of the video's language (see WORD_VOICES). */
