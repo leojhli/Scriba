@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
@@ -245,7 +246,10 @@ function explainInTwoPhases(
   const ms = { summary: 0, voice: 0, claude: 0 };
 
   const speak = async (raw: string, claudeLang: string | undefined): Promise<Voice> => {
-    const file = `explain-${key}.mp3`;
+    // Named after what it says, not just when: the extension keeps fetched audio by URL for the
+    // page's lifetime, so a second pause at the same second (new text) under the old name played
+    // the first pause's voice. Same text → same file; new text → new URL.
+    const file = `explain-${key}-${createHash("sha1").update(raw).digest("hex").slice(0, 8)}.mp3`;
     let audioUrl: string | null = null;
     let voiceWords: Voice["voiceWords"];
     try {
