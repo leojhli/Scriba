@@ -4,9 +4,7 @@
 
 **You just watch. It builds your study program.**
 
-[![Watch the Scriba demo (73 s)](docs/demo-poster.jpg)](https://www.leoli.dev/projects/scriba-demo.mp4)
-
-▶ **[Watch the demo](https://www.leoli.dev/projects/scriba-demo.mp4)** (73 s). Scriba took 2nd overall at the ElevenLabs x YC Startups hackathon.
+https://github.com/user-attachments/assets/2656b634-a7c5-483a-be86-30d0ff61f19a
 
 Learners turn shows into study material by hand: pause, look it up, make flashcards, find practice. Scriba (formerly *Pause & Effect*) is a Chrome extension plus a Wasp app that does all of it while you watch YouTube in the language you're learning. The language is auto-detected (tested with Spanish and Mandarin).
 
